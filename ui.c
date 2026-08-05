@@ -154,6 +154,40 @@ int GetCatalogRows() {
     return 10;
 }
 
+// A feed is nav-only when every entry is a folder link rather than a book
+// (e.g. Categories, Authors, Series) -- these render as a compact two-column
+// tag grid instead of the single-column cover list.
+static int IsNavOnlyFeed() {
+    if (entry_count == 0) return 0;
+    for (int i = 0; i < entry_count; i++) {
+        if (current_entries[i].is_book) return 0;
+    }
+    return 1;
+}
+
+static void ComputeNavGridMetrics(int *row_h, int *rows_per_col, int *list_start_y, int *footer_y) {
+    int hh = sys_height / 14, footer_row_h = sys_height / 13, gap = sys_height / 60;
+    *footer_y = sys_height - footer_row_h - 10;
+    *list_start_y = hh + gap;
+    int list_avail_h = (*footer_y - 55) - *list_start_y;
+    *row_h = sys_height / 24;
+    if (*row_h < 40) *row_h = 40;
+    *rows_per_col = list_avail_h / *row_h;
+    if (*rows_per_col < 1) *rows_per_col = 1;
+}
+
+// Entries-per-page for whatever feed is currently loaded: the compact
+// tag-grid capacity for nav-only feeds, or the user's configured cover-list
+// row count for book feeds.
+int GetEntriesPerPage() {
+    if (IsNavOnlyFeed()) {
+        int row_h, rows_per_col, list_start_y, footer_y;
+        ComputeNavGridMetrics(&row_h, &rows_per_col, &list_start_y, &footer_y);
+        return rows_per_col * 2;
+    }
+    return GetCatalogRows();
+}
+
 // --- NEW: Centralized Visual Feedback Helper ---
 void FlashArea(int x, int y, int w, int h) {
     InvertArea(x, y, w, h);
@@ -556,7 +590,7 @@ void JumpToPageCallback(char *text) {
     int target_absolute = atoi(text);
     if (target_absolute <= 0) { Repaint(); return; }
 
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     int current_batch_start = current_global_offset + 1;
     int max_local_pages = (entry_count + entries_per_page - 1) / entries_per_page;
     int current_batch_end = current_global_offset + max_local_pages;
@@ -607,7 +641,7 @@ void TriggerLibraryRefresh() {
 
 void JIT_DecodePageThumbnails() {
     if (!servers[current_server_index].fetch_thumbs) return;
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     int start = current_page * entries_per_page;
     int end = start + entries_per_page;
     if (end > entry_count) end = entry_count;
@@ -624,7 +658,7 @@ void JIT_DecodePageThumbnails() {
 
 void FetchThumbnailsForPage() {
     if (!servers[current_server_index].fetch_thumbs) return;
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     int start = current_page * entries_per_page;
     int end = start + entries_per_page;
     if (end > entry_count) end = entry_count;
@@ -702,12 +736,12 @@ void LoadCatalog(const char *url) {
         
         if (jump_target_page >= 0) {
             current_page = jump_target_page;
-            int entries_per_page = GetCatalogRows();
+            int entries_per_page = GetEntriesPerPage();
             int max_p = (entry_count > 0) ? ((entry_count - 1) / entries_per_page) : 0;
             if (current_page > max_p) current_page = max_p;
             jump_target_page = -1;
         } else if (return_to_last_page) {
-            int entries_per_page = GetCatalogRows();
+            int entries_per_page = GetEntriesPerPage();
             current_page = (entry_count > 0) ? ((entry_count - 1) / entries_per_page) : 0;
             return_to_last_page = 0;
         } else { 
@@ -1040,13 +1074,77 @@ void HandleServerFormAdvancedTouch(int x, int y) {
     }
 }
 
+// Compact two-column tag list for nav-only feeds (Categories, Authors,
+// Series...), column-major order (left column filled top-to-bottom first).
+void DrawNavGrid() {
+    int row_h, rows_per_col, list_start_y, footer_y;
+    ComputeNavGridMetrics(&row_h, &rows_per_col, &list_start_y, &footer_y);
+
+    int entries_per_page = rows_per_col * 2;
+    int start = current_page * entries_per_page, end = start + entries_per_page;
+    if (end > entry_count) end = entry_count;
+
+    int margin = 20, col_gap = sys_width / 40;
+    int col_w = (sys_width - (margin * 2) - col_gap) / 2;
+    int col_x[2] = { margin, margin + col_w + col_gap };
+    int text_h = row_h - 14;
+
+    SetTextFont(28, 0x000000);
+    int rows_used = 0;
+    for (int i = start; i < end; i++) {
+        int local = i - start, col = local / rows_per_col, row = local % rows_per_col;
+        int x = col_x[col], y = list_start_y + row * row_h;
+        DrawTextRect(x, y + (row_h - text_h) / 2, col_w, text_h, current_entries[i].title, ALIGN_LEFT | DOTS);
+        DrawLine(x, y + row_h - 1, x + col_w, y + row_h - 1, 0xDDDDDD);
+        if (row + 1 > rows_used) rows_used = row + 1;
+    }
+
+    // Only draw the divider alongside rows that actually have content (the
+    // last page may be partially filled)
+    if (rows_used > 0) {
+        int div_x = margin + col_w + (col_gap / 2);
+        DrawLine(div_x, list_start_y, div_x, list_start_y + rows_used * row_h, 0xDDDDDD);
+    }
+}
+
+void HandleNavGridTouch(int x, int y) {
+    int row_h, rows_per_col, list_start_y, footer_y;
+    ComputeNavGridMetrics(&row_h, &rows_per_col, &list_start_y, &footer_y);
+
+    if (y < list_start_y || y >= list_start_y + rows_per_col * row_h) return;
+
+    int margin = 20, col_gap = sys_width / 40;
+    int col_w = (sys_width - (margin * 2) - col_gap) / 2;
+    int col_x[2] = { margin, margin + col_w + col_gap };
+
+    int col;
+    if (x >= col_x[0] && x <= col_x[0] + col_w) col = 0;
+    else if (x >= col_x[1] && x <= col_x[1] + col_w) col = 1;
+    else return; // tapped the gap between columns
+
+    int row = (y - list_start_y) / row_h;
+    int entries_per_page = rows_per_col * 2;
+    int start = current_page * entries_per_page;
+    int idx = start + col * rows_per_col + row;
+    if (idx < start || idx >= start + entries_per_page || idx >= entry_count) return;
+
+    FlashArea(col_x[col], list_start_y + row * row_h, col_w, row_h);
+
+    OPDSEntry *e = &current_entries[idx];
+    if (strlen(e->nav_url) > 0) {
+        if (nav_stack_ptr < MAX_NAV_STACK) strncpy(nav_stack[nav_stack_ptr++], last_loaded_url, MAX_STR_LEN - 1);
+        page_stack_ptr = 0; current_global_offset = 0; return_to_last_page = 0;
+        LoadCatalog(e->nav_url);
+    }
+}
+
 void DrawBrowsingView() {
     int is_dark = IsDarkMode();
     int top_bg = is_dark ? 0xDDDDDD : 0x000000;
     int top_fg = is_dark ? 0x000000 : 0xFFFFFF;
     int top_sub_fg = is_dark ? 0x555555 : 0xCCCCCC;
 
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     int hh = sys_height / 14, row_h = sys_height / 13, gap = sys_height / 60;
     int footer_y = sys_height - row_h - 10; 
 
@@ -1085,73 +1183,77 @@ void DrawBrowsingView() {
     } else {
         int start = current_page * entries_per_page, end = start + entries_per_page;
         if (end > entry_count) end = entry_count;
-        
-        // Calculate font sizes using a dampened scale so they don't blow up at low rows
-        float scale = (float)dynamic_row_h / (float)row_h;
-        float font_scale = 1.0f + ((scale - 1.0f) * 0.4f);
-        
-        int title_font_size = (int)(36 * font_scale);
-        if (title_font_size > 44) title_font_size = 44; // Cap the maximum font size
-        
-        int author_font_size = (int)(24 * font_scale);
-        if (author_font_size > 32) author_font_size = 32; // Cap the maximum font size
 
-        int icon_h = dynamic_row_h - 10, book_w = (int)(icon_h / 1.4); 
-        int text_x = 20 + icon_h + 15, text_w = sys_width - text_x - 20;
+        if (IsNavOnlyFeed()) {
+            DrawNavGrid();
+        } else {
+            // Calculate font sizes using a dampened scale so they don't blow up at low rows
+            float scale = (float)dynamic_row_h / (float)row_h;
+            float font_scale = 1.0f + ((scale - 1.0f) * 0.4f);
 
-        for (int i = start; i < end; i++) {
-            if (y + dynamic_row_h > footer_y - 55) break;
-            int icon_y = y + 5;
+            int title_font_size = (int)(36 * font_scale);
+            if (title_font_size > 44) title_font_size = 44; // Cap the maximum font size
 
-            if (current_entries[i].is_book) {
-                int b_x = 20 + ((icon_h - book_w) / 2);
-                if (servers[current_server_index].fetch_thumbs && list_thumbs[i]) DrawSmartBitmap(b_x, icon_y, book_w, icon_h, list_thumbs[i], STRETCH, 1);
-                else if (book_fallback_bmp) DrawSmartBitmap(b_x, icon_y, book_w, icon_h, book_fallback_bmp, STRETCH, 0);
-                else { FillArea(b_x, icon_y, book_w, icon_h, 0xDDDDDD); DrawRect(b_x, icon_y, book_w, icon_h, 0x000000); }
-            } else {
-                if (folder_icon_bmp) {
-                    int folder_w = (icon_h * folder_icon_bmp->width) / folder_icon_bmp->height;
-                    int f_x = 20 + ((icon_h - folder_w) / 2); 
-                    DrawSmartBitmap(f_x, icon_y, folder_w, icon_h, folder_icon_bmp, STRETCH, 0);
-                } else { 
-                    FillArea(20, icon_y, icon_h, icon_h, 0x999999); DrawRect(20, icon_y, icon_h, icon_h, 0x000000); 
+            int author_font_size = (int)(24 * font_scale);
+            if (author_font_size > 32) author_font_size = 32; // Cap the maximum font size
+
+            int icon_h = dynamic_row_h - 10, book_w = (int)(icon_h / 1.4);
+            int text_x = 20 + icon_h + 15, text_w = sys_width - text_x - 20;
+
+            for (int i = start; i < end; i++) {
+                if (y + dynamic_row_h > footer_y - 55) break;
+                int icon_y = y + 5;
+
+                if (current_entries[i].is_book) {
+                    int b_x = 20 + ((icon_h - book_w) / 2);
+                    if (servers[current_server_index].fetch_thumbs && list_thumbs[i]) DrawSmartBitmap(b_x, icon_y, book_w, icon_h, list_thumbs[i], STRETCH, 1);
+                    else if (book_fallback_bmp) DrawSmartBitmap(b_x, icon_y, book_w, icon_h, book_fallback_bmp, STRETCH, 0);
+                    else { FillArea(b_x, icon_y, book_w, icon_h, 0xDDDDDD); DrawRect(b_x, icon_y, book_w, icon_h, 0x000000); }
+                } else {
+                    if (folder_icon_bmp) {
+                        int folder_w = (icon_h * folder_icon_bmp->width) / folder_icon_bmp->height;
+                        int f_x = 20 + ((icon_h - folder_w) / 2);
+                        DrawSmartBitmap(f_x, icon_y, folder_w, icon_h, folder_icon_bmp, STRETCH, 0);
+                    } else {
+                        FillArea(20, icon_y, icon_h, icon_h, 0x999999); DrawRect(20, icon_y, icon_h, icon_h, 0x000000);
+                    }
                 }
-            }
 
-            if (current_entries[i].is_book) {
-                SetTextFont(title_font_size, 0x000000); 
-                
-                // Allow the title to dynamically wrap up to a maximum height
-                int max_title_h = dynamic_row_h - author_font_size - 25; // Reserve room at the bottom for the author
-                int actual_title_h = TextRectHeight(text_w, current_entries[i].title, ALIGN_LEFT);
-                if (actual_title_h > max_title_h) actual_title_h = max_title_h;
-                
-                // Draw wrapped title, adding DOTS only if it hits the maximum allowed height
-                DrawTextRect(text_x, y + 10, text_w, actual_title_h, current_entries[i].title, ALIGN_LEFT | DOTS);
-                
-                if (strlen(current_entries[i].author) > 0) { 
-                    SetTextFont(author_font_size, 0x555555); 
-                    // Pin author right below the title text
-                    DrawTextRect(text_x, y + 10 + actual_title_h + 5, text_w, author_font_size + 10, current_entries[i].author, ALIGN_LEFT | DOTS); 
+                if (current_entries[i].is_book) {
+                    SetTextFont(title_font_size, 0x000000);
+
+                    // Allow the title to dynamically wrap up to a maximum height
+                    int max_title_h = dynamic_row_h - author_font_size - 25; // Reserve room at the bottom for the author
+                    int actual_title_h = TextRectHeight(text_w, current_entries[i].title, ALIGN_LEFT);
+                    if (actual_title_h > max_title_h) actual_title_h = max_title_h;
+
+                    // Draw wrapped title, adding DOTS only if it hits the maximum allowed height
+                    DrawTextRect(text_x, y + 10, text_w, actual_title_h, current_entries[i].title, ALIGN_LEFT | DOTS);
+
+                    if (strlen(current_entries[i].author) > 0) {
+                        SetTextFont(author_font_size, 0x555555);
+                        // Pin author right below the title text
+                        DrawTextRect(text_x, y + 10 + actual_title_h + 5, text_w, author_font_size + 10, current_entries[i].author, ALIGN_LEFT | DOTS);
+                    }
+                } else {
+                    SetTextFont(title_font_size, 0x000000);
+
+                    // For folders, use the entire height to allow deep wrapping
+                    int max_title_h = dynamic_row_h - 20;
+                    int actual_title_h = TextRectHeight(text_w, current_entries[i].title, ALIGN_LEFT);
+                    if (actual_title_h > max_title_h) actual_title_h = max_title_h;
+
+                    // Vertically center the folder text
+                    int text_y = y + (dynamic_row_h - actual_title_h) / 2;
+                    DrawTextRect(text_x, text_y, text_w, actual_title_h, current_entries[i].title, ALIGN_LEFT | DOTS);
                 }
-            } else {
-                SetTextFont(title_font_size, 0x000000); 
-                
-                // For folders, use the entire height to allow deep wrapping
-                int max_title_h = dynamic_row_h - 20;
-                int actual_title_h = TextRectHeight(text_w, current_entries[i].title, ALIGN_LEFT);
-                if (actual_title_h > max_title_h) actual_title_h = max_title_h;
-                
-                // Vertically center the folder text
-                int text_y = y + (dynamic_row_h - actual_title_h) / 2;
-                DrawTextRect(text_x, text_y, text_w, actual_title_h, current_entries[i].title, ALIGN_LEFT | DOTS);
-            }
 
-            DrawLine(20, y + dynamic_row_h, sys_width - 20, y + dynamic_row_h, 0xAAAAAA);
-            y += dynamic_row_h;
+                DrawLine(20, y + dynamic_row_h, sys_width - 20, y + dynamic_row_h, 0xAAAAAA);
+                y += dynamic_row_h;
+            }
         }
 
-        char page_txt[128]; 
+        char page_txt[128];
         int absolute_page = current_global_offset + current_page + 1;
         int local_max_pages = (entry_count + entries_per_page - 1) / entries_per_page;
         
@@ -1193,7 +1295,7 @@ void HandleHardwareButtons(int key) {
 
     if (current_state != STATE_BROWSING) return;
     
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     
     if (key == IV_KEY_NEXT || key == 0x207) {
         if ((current_page + 1) * entries_per_page < entry_count) {
@@ -1224,7 +1326,7 @@ void HandleHardwareButtons(int key) {
 }
 
 void HandleBrowsingTouch(int x, int y) {
-    int entries_per_page = GetCatalogRows();
+    int entries_per_page = GetEntriesPerPage();
     int hh = sys_height / 14, row_h = sys_height / 13, gap = sys_height / 60, footer_y = sys_height - row_h - 10;
 
     if (y <= hh) {
@@ -1278,6 +1380,11 @@ void HandleBrowsingTouch(int x, int y) {
         return;
     }
     
+    if (IsNavOnlyFeed()) {
+        HandleNavGridTouch(x, y);
+        return;
+    }
+
     int list_start_y = hh + gap;
     int list_avail_h = (footer_y - 55) - list_start_y;
     int dynamic_row_h = list_avail_h / entries_per_page;
