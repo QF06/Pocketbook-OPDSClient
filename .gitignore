@@ -1,0 +1,3 @@
+*.o
+opds_client.cfg
+.claude/

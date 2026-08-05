@@ -13,8 +13,8 @@ An OPDS catalog client built in C for PocketBook e-readers. This application all
 * **Search Support:** Compatible with standard OPDS search endpoints and OpenSearch. Includes URL encoding to handle multi-word searches on Python-based servers like Calibre-Web.
 * **Continuous Pagination:** Tracks page numbers across server batches to provide a seamless browsing experience.
 * **Network Handling:** Uses connection reuse, automatically resolves relative URLs, and implements 30-second timeouts to handle unresponsive servers without freezing the device.
-* **Downloads:** Books are downloaded directly to the device's storage. 
-  * *Note on Library Integration:* Books downloaded via the app may not automatically appear in the native PocketBook Library app. You may need to trigger a library rescan or use an external script (such as an `iv2sh` command) to force the OS to index the new files.
+* **Downloads:** Books are downloaded directly to the device's storage, with a persistent progress dialog that stays open for the whole transfer (even when the server doesn't report a total size) and a confirmation you dismiss yourself once it's done. Failed transfers (e.g. an HTTP error page from the server) are detected and cleaned up instead of being saved as a corrupt book, and server-provided filenames — including percent-encoded CJK names — are decoded so downloaded files get readable names. The device's library is automatically rescanned afterward so new books show up right away.
+* **Book Metadata:** The book details view shows whatever metadata the catalog provides beyond title/author/summary — publisher, publication date, language, and category — for feeds that include it.
 
 ---
 
@@ -63,7 +63,9 @@ I have tested on a Pocketbook ERA and Inkpad Color 3. I made the UI scalable but
 
 This application targets the PocketBook SDK using the `arm-linux-gnueabihf` toolchain. 
 
-It is recommended to build this project using the **[5keeve PocketBook SDK 6.3.0 Docker image](https://github.com/ezdiy/docker-pocketbook-sdk)**. 
+It is recommended to build this project using the **[5keeve PocketBook SDK 6.3.0 Docker image](https://github.com/ezdiy/docker-pocketbook-sdk)**.
+
+Alternatively, on Windows you can build under WSL: install Ubuntu (`wsl --install -d Ubuntu`), install `build-essential`/`cmake`, then clone branch `6.5` of the [official SDK](https://github.com/pocketbook/SDK_6.3.0) to `/SDK` and run `/SDK/bin/update_path.sh` (the Makefile expects the toolchain at `/SDK/usr`). On newer Ubuntu releases the prebuilt `cc1` may fail to start with `libmpfr.so.4: cannot open shared object file` — that library was dropped from current Ubuntu; grab `libmpfr4` (e.g. from the [Debian snapshot archive](https://snapshot.debian.org/mr/binary/libmpfr4/)), extract it with `dpkg-deb -x` (don't install over the system's `libmpfr6`), and drop the `.so.4` file into `/usr/lib/x86_64-linux-gnu/`.
 
 Dependencies required to compile:
 * `libinkview` (PocketBook UI)

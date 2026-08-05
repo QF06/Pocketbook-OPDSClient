@@ -32,6 +32,7 @@ typedef enum AppState {
     STATE_MAIN_MENU,
     STATE_SERVER_OPTIONS,
     STATE_SERVER_FORM,
+    STATE_SERVER_FORM_ADVANCED,
     STATE_BROWSING,
     STATE_BOOK_DETAILS
 } AppState;
@@ -41,8 +42,10 @@ typedef struct {
     char url[MAX_STR_LEN];
     char user[MAX_STR_LEN];
     char pass[MAX_STR_LEN];
-    int fetch_thumbs; 
+    int fetch_thumbs;
     int catalog_rows;
+    char cf_id[MAX_STR_LEN];     // Cloudflare Access Service Token Client ID
+    char cf_secret[MAX_STR_LEN]; // Cloudflare Access Service Token Client Secret
 } OPDSServer;
 
 typedef struct {
@@ -85,9 +88,9 @@ extern int total_results;
 
 // --- Function Prototypes ---
 struct MemoryStruct { char *memory; size_t size; };
-int FetchFeed(const char *url, const char *user, const char *pass, struct MemoryStruct *chunk);
-int DownloadImage(const char *url, const char *filepath, const char *user, const char *pass);
-int DownloadBook(const char *url, const char *tmp_path, char *out_filename, const char *user, const char *pass);
+int FetchFeed(const char *url, const char *user, const char *pass, const char *cf_id, const char *cf_secret, struct MemoryStruct *chunk);
+int DownloadImage(const char *url, const char *filepath, const char *user, const char *pass, const char *cf_id, const char *cf_secret);
+int DownloadBook(const char *url, const char *tmp_path, char *out_filename, const char *user, const char *pass, const char *cf_id, const char *cf_secret);
 
 int ParseOPDSFeed(const char *xml_data, const char *base_url);
 
@@ -97,6 +100,8 @@ void DrawServerOptions();
 void HandleServerOptionsTouch(int x, int y);
 void DrawServerForm();
 void HandleServerFormTouch(int x, int y);
+void DrawServerFormAdvanced();
+void HandleServerFormAdvancedTouch(int x, int y);
 void DrawBrowsingView();
 void HandleBrowsingTouch(int x, int y);
 void DrawBookDetails();

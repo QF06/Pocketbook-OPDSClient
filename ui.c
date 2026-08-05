@@ -644,7 +644,7 @@ void FetchThumbnailsForPage() {
             snprintf(t_path, sizeof(t_path), "%scache_%lu.jpg", IMAGES_DIR, hash_str(current_entries[i].thumb_url));
 
             struct stat st;
-            if (stat(t_path, &st) == 0 || DownloadImage(current_entries[i].thumb_url, t_path, servers[current_server_index].user, servers[current_server_index].pass) == 0) {
+            if (stat(t_path, &st) == 0 || DownloadImage(current_entries[i].thumb_url, t_path, servers[current_server_index].user, servers[current_server_index].pass, servers[current_server_index].cf_id, servers[current_server_index].cf_secret) == 0) {
                 list_thumbs[i] = LoadCoverSTB(t_path);
                 if (list_thumbs[i]) {
                     int row_index = i - start;
@@ -683,7 +683,7 @@ void LoadCatalog(const char *url) {
     last_loaded_url[MAX_STR_LEN - 1] = '\0';
     
     struct MemoryStruct chunk;
-    if (FetchFeed(last_loaded_url, servers[current_server_index].user, servers[current_server_index].pass, &chunk) == 0) {
+    if (FetchFeed(last_loaded_url, servers[current_server_index].user, servers[current_server_index].pass, servers[current_server_index].cf_id, servers[current_server_index].cf_secret, &chunk) == 0) {
         memset(current_entries, 0, sizeof(OPDSEntry) * MAX_ENTRIES);
         entry_count = 0; 
  
@@ -754,7 +754,7 @@ void PerformSearch(char *text) {
 
     if (is_opensearch_url) {
         struct MemoryStruct osd_chunk;
-        if (FetchFeed(current_search_url, servers[current_server_index].user, servers[current_server_index].pass, &osd_chunk) == 0) {
+        if (FetchFeed(current_search_url, servers[current_server_index].user, servers[current_server_index].pass, servers[current_server_index].cf_id, servers[current_server_index].cf_secret, &osd_chunk) == 0) {
             char new_template[MAX_STR_LEN] = {0};
             if (ParseOpenSearch(osd_chunk.memory, current_search_url, new_template) == 0) {
                 strncpy(current_search_url, new_template, MAX_STR_LEN - 1);
@@ -944,7 +944,9 @@ void DrawServerForm() {
         }
         y += row_h + gap;
     }
-    y += gap; 
+    y += gap;
+    DrawButton(20, y, sys_width - 40, row_h, "Cloudflare Access (Advanced)", 0);
+    y += row_h + gap;
     DrawButton(20, y, (sys_width / 2) - 40, row_h, "CANCEL", 0);
     DrawButton(sys_width / 2 + 20, y, (sys_width / 2) - 40, row_h, "SAVE", 1);
 }
@@ -974,6 +976,12 @@ void HandleServerFormTouch(int x, int y) {
     ly += row_h + (gap * 2);
 
     if (y >= ly && y <= ly + row_h) {
+        FlashArea(20, ly, sys_width - 40, row_h);
+        current_state = STATE_SERVER_FORM_ADVANCED; Repaint(); return;
+    }
+    ly += row_h + gap;
+
+    if (y >= ly && y <= ly + row_h) {
         if (x < sys_width / 2) {
             FlashArea(20, ly, (sys_width / 2) - 40, row_h);
         } else {
@@ -985,6 +993,50 @@ void HandleServerFormTouch(int x, int y) {
             }
         }
         current_state = STATE_MAIN_MENU; Repaint();
+    }
+}
+
+void DrawServerFormAdvanced() {
+    int gap = sys_height / 40, row_h = sys_height / 12, box_x = sys_width / 4, box_w = sys_width - box_x - (sys_width / 10), y = (sys_height / 10);
+    SetTextFont(48, 0x000000);
+    DrawTextRect(0, gap, sys_width, 60, "Cloudflare Access", ALIGN_CENTER);
+    SetTextFont(36, 0x000000);
+
+    const char *labels[] = {"CF ID:", "CF Secret:"};
+    char *vals[] = {temp_server.cf_id, temp_server.cf_secret};
+
+    for (int i = 0; i < 2; i++) {
+        DrawTextRect(20, y + (gap / 2), box_x - 30, 40, labels[i], ALIGN_LEFT);
+        DrawRect(box_x, y, box_w, row_h, 0x000000);
+        if (i == 1) {
+            char m[MAX_STR_LEN] = {0}; for (size_t j = 0; j < strlen(vals[i]); j++) m[j] = '*';
+            DrawTextRect(box_x + 15, y + (gap / 2), box_w - 30, 40, m, ALIGN_LEFT);
+        } else {
+            DrawTextRect(box_x + 15, y + (gap / 2), box_w - 30, 40, vals[i], ALIGN_LEFT);
+        }
+        y += row_h + gap;
+    }
+
+    SetTextFont(24, 0x555555);
+    DrawTextRect(20, y, sys_width - 40, 60,
+        "Optional. Only needed if this server sits behind Cloudflare Access.\nLeave blank otherwise.", ALIGN_LEFT);
+    y += 70 + gap;
+
+    DrawButton(20, y, sys_width - 40, row_h, "< Back to Server", 1);
+}
+
+void HandleServerFormAdvancedTouch(int x, int y) {
+    int gap = sys_height / 40, row_h = sys_height / 12, ly = (sys_height / 10);
+    int box_x = sys_width / 4, box_w = sys_width - box_x - (sys_width / 10);
+
+    if (y >= ly && y <= ly + row_h) { FlashArea(box_x, ly, box_w, row_h); OpenKeyboard("CF Client ID", temp_server.cf_id, MAX_STR_LEN - 1, 0, KbdCallback); return; } ly += row_h + gap;
+    if (y >= ly && y <= ly + row_h) { FlashArea(box_x, ly, box_w, row_h); OpenKeyboard("CF Client Secret", temp_server.cf_secret, MAX_STR_LEN - 1, 0, KbdCallback); return; } ly += row_h + gap;
+
+    ly += 70 + gap;
+
+    if (y >= ly && y <= ly + row_h) {
+        FlashArea(20, ly, sys_width - 40, row_h);
+        current_state = STATE_SERVER_FORM; Repaint(); return;
     }
 }
 
@@ -1246,7 +1298,7 @@ void HandleBrowsingTouch(int x, int y) {
                     char c_path[MAX_STR_LEN]; snprintf(c_path, sizeof(c_path), "%scache_%lu.jpg", IMAGES_DIR, hash_str(e->cover_url));
                     if (EnsureNetwork() == 0) {
                         struct stat st; 
-                        if (stat(c_path, &st) == 0 || DownloadImage(e->cover_url, c_path, servers[current_server_index].user, servers[current_server_index].pass) == 0) {
+                        if (stat(c_path, &st) == 0 || DownloadImage(e->cover_url, c_path, servers[current_server_index].user, servers[current_server_index].pass, servers[current_server_index].cf_id, servers[current_server_index].cf_secret) == 0) {
                             current_cover_bmp = LoadCoverSTB(c_path);
                         }
                     }
@@ -1314,7 +1366,7 @@ void HandleBookDetailsTouch(int x, int y) {
             download_progress_last_bucket = -1;
             OpenProgressbar(ICON_INFORMATION, progress_title, "Starting...", 0, NULL);
 
-            int res = DownloadBook(e->formats[i].url, tmp_path, server_fname, servers[current_server_index].user, servers[current_server_index].pass);
+            int res = DownloadBook(e->formats[i].url, tmp_path, server_fname, servers[current_server_index].user, servers[current_server_index].pass, servers[current_server_index].cf_id, servers[current_server_index].cf_secret);
             CloseProgressbar();
 
             if (res == 0) {

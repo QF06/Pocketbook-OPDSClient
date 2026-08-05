@@ -71,6 +71,8 @@ extern void DrawServerOptions();
 extern void HandleServerOptionsTouch(int x, int y);
 extern void DrawServerForm();
 extern void HandleServerFormTouch(int x, int y);
+extern void DrawServerFormAdvanced();
+extern void HandleServerFormAdvancedTouch(int x, int y);
 extern void DrawBrowsingView();
 extern void HandleBrowsingTouch(int x, int y);
 extern void DrawBookDetails();
@@ -85,6 +87,7 @@ void Repaint() {
         case STATE_MAIN_MENU:      DrawMainMenu(); break;
         case STATE_SERVER_OPTIONS: DrawServerOptions(); break;
         case STATE_SERVER_FORM:    DrawServerForm(); break;
+        case STATE_SERVER_FORM_ADVANCED: DrawServerFormAdvanced(); break;
         case STATE_BROWSING:       DrawBrowsingView(); break;
         case STATE_BOOK_DETAILS:   DrawBookDetails(); break;
     }
@@ -120,10 +123,16 @@ void SaveServers() {
         snprintf(key, sizeof(key), "server_%d_user", i); 
         WriteString(cfg, key, servers[i].user);
         
-        snprintf(key, sizeof(key), "server_%d_pass", i); 
+        snprintf(key, sizeof(key), "server_%d_pass", i);
         WriteString(cfg, key, servers[i].pass);
-        
-        snprintf(key, sizeof(key), "server_%d_fetch_thumbs", i); 
+
+        snprintf(key, sizeof(key), "server_%d_cf_id", i);
+        WriteString(cfg, key, servers[i].cf_id);
+
+        snprintf(key, sizeof(key), "server_%d_cf_secret", i);
+        WriteString(cfg, key, servers[i].cf_secret);
+
+        snprintf(key, sizeof(key), "server_%d_fetch_thumbs", i);
         WriteInt(cfg, key, servers[i].fetch_thumbs);
         
         snprintf(key, sizeof(key), "server_%d_catalog_rows", i); 
@@ -160,9 +169,15 @@ void LoadServers() {
                 
                 snprintf(key, sizeof(key), "server_%d_pass", i);
                 strncpy(servers[i].pass, ReadString(cfg, key, ""), MAX_STR_LEN - 1);
-                
+
+                snprintf(key, sizeof(key), "server_%d_cf_id", i);
+                strncpy(servers[i].cf_id, ReadString(cfg, key, ""), MAX_STR_LEN - 1);
+
+                snprintf(key, sizeof(key), "server_%d_cf_secret", i);
+                strncpy(servers[i].cf_secret, ReadString(cfg, key, ""), MAX_STR_LEN - 1);
+
                 snprintf(key, sizeof(key), "server_%d_fetch_thumbs", i);
-                servers[i].fetch_thumbs = ReadInt(cfg, key, 1); 
+                servers[i].fetch_thumbs = ReadInt(cfg, key, 1);
                 
                 snprintf(key, sizeof(key), "server_%d_catalog_rows", i);
                 servers[i].catalog_rows = ReadInt(cfg, key, 10); 
@@ -302,6 +317,7 @@ static int main_handler(int event, int a, int b) {
                 case STATE_MAIN_MENU:      HandleMainMenuTouch(a, b); break;
                 case STATE_SERVER_OPTIONS: HandleServerOptionsTouch(a, b); break;
                 case STATE_SERVER_FORM:    HandleServerFormTouch(a, b); break;
+                case STATE_SERVER_FORM_ADVANCED: HandleServerFormAdvancedTouch(a, b); break;
                 case STATE_BROWSING:       HandleBrowsingTouch(a, b); break;
                 case STATE_BOOK_DETAILS:   HandleBookDetailsTouch(a, b); break;
             }

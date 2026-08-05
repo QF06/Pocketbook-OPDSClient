@@ -62,7 +62,14 @@ static int DebugCallback(CURL *handle, curl_infotype type, char *data, size_t si
         char buf[MAX_STR_LEN];
         char *token = strtok(data, "\r\n");
         while (token != NULL) {
-            snprintf(buf, sizeof(buf), ">>> SEND: %s", token);
+            // Redact secret headers so debug logs (which users may share for
+            // support) never leak Basic Auth or CF Access credentials.
+            if (strncasecmp(token, "Authorization:", 14) == 0 ||
+                strncasecmp(token, "CF-Access-Client-Secret:", 24) == 0) {
+                snprintf(buf, sizeof(buf), ">>> SEND: %.*s ****", (int)strcspn(token, ":") + 1, token);
+            } else {
+                snprintf(buf, sizeof(buf), ">>> SEND: %s", token);
+            }
             LogDebug(buf);
             token = strtok(NULL, "\r\n");
         }
@@ -133,10 +140,26 @@ static size_t HeaderCallback(char *buffer, size_t size, size_t nitems, void *use
     return numbytes;
 }
 
-int FetchFeed(const char *url, const char *user, const char *pass, struct MemoryStruct *chunk) {
+// Builds the CF-Access-Client-Id/Secret header pair for a Cloudflare Access
+// Service Token. Returns NULL when no cf_id is configured for this server.
+static struct curl_slist *BuildCFHeaders(const char *cf_id, const char *cf_secret) {
+    if (!cf_id || strlen(cf_id) == 0) return NULL;
+
+    char id_hdr[MAX_STR_LEN + 32];
+    char secret_hdr[MAX_STR_LEN + 32];
+    snprintf(id_hdr, sizeof(id_hdr), "CF-Access-Client-Id: %s", cf_id);
+    snprintf(secret_hdr, sizeof(secret_hdr), "CF-Access-Client-Secret: %s", cf_secret ? cf_secret : "");
+
+    struct curl_slist *headers = curl_slist_append(NULL, id_hdr);
+    headers = curl_slist_append(headers, secret_hdr);
+    return headers;
+}
+
+int FetchFeed(const char *url, const char *user, const char *pass, const char *cf_id, const char *cf_secret, struct MemoryStruct *chunk) {
     CURL *curl;
     CURLcode res;
-    
+    struct curl_slist *headers = NULL;
+
     char safe_url[MAX_STR_LEN * 2] = {0};
     EnsureAbsoluteURL(url, safe_url);
 
@@ -145,7 +168,7 @@ int FetchFeed(const char *url, const char *user, const char *pass, struct Memory
 
     curl = curl_easy_init();
     if(!curl) return -1;
-    
+
     LogDebug("================ NETWORK REQUEST START ================");
     char msg[MAX_STR_LEN]; snprintf(msg, sizeof(msg), "TARGET: [%s]", safe_url); LogDebug(msg);
 
@@ -172,17 +195,22 @@ int FetchFeed(const char *url, const char *user, const char *pass, struct Memory
         curl_easy_setopt(curl, CURLOPT_USERPWD, auth);
     }
 
+    headers = BuildCFHeaders(cf_id, cf_secret);
+    if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
     res = curl_easy_perform(curl);
     curl_easy_cleanup(curl);
+    if (headers) curl_slist_free_all(headers);
     LogDebug("================ NETWORK REQUEST END ================");
 
     return (res == CURLE_OK) ? 0 : -1;
 }
 
-int DownloadBook(const char *url, const char *filepath, char *server_fname, const char *user, const char *pass) {
+int DownloadBook(const char *url, const char *filepath, char *server_fname, const char *user, const char *pass, const char *cf_id, const char *cf_secret) {
     CURL *curl;
     CURLcode res;
     FILE *fp;
+    struct curl_slist *headers = NULL;
 
     char safe_url[MAX_STR_LEN * 2] = {0};
     EnsureAbsoluteURL(url, safe_url);
@@ -226,12 +254,16 @@ int DownloadBook(const char *url, const char *filepath, char *server_fname, cons
         curl_easy_setopt(curl, CURLOPT_USERPWD, auth);
     }
 
+    headers = BuildCFHeaders(cf_id, cf_secret);
+    if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
     res = curl_easy_perform(curl);
 
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
 
     curl_easy_cleanup(curl);
+    if (headers) curl_slist_free_all(headers);
     fclose(fp);
     LogDebug("================ DOWNLOAD REQUEST END ================");
 
@@ -245,10 +277,11 @@ int DownloadBook(const char *url, const char *filepath, char *server_fname, cons
     return 0;
 }
 
-int DownloadImage(const char *url, const char *filepath, const char *user, const char *pass) {
+int DownloadImage(const char *url, const char *filepath, const char *user, const char *pass, const char *cf_id, const char *cf_secret) {
     CURL *curl;
     CURLcode res;
     FILE *fp;
+    struct curl_slist *headers = NULL;
 
     char safe_url[MAX_STR_LEN * 2] = {0};
     EnsureAbsoluteURL(url, safe_url);
@@ -278,8 +311,12 @@ int DownloadImage(const char *url, const char *filepath, const char *user, const
         curl_easy_setopt(curl, CURLOPT_USERPWD, auth);
     }
 
+    headers = BuildCFHeaders(cf_id, cf_secret);
+    if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
     res = curl_easy_perform(curl);
     curl_easy_cleanup(curl);
+    if (headers) curl_slist_free_all(headers);
     fclose(fp);
 
     if (res != CURLE_OK) { remove(filepath); return -1; }
