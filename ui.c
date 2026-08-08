@@ -1455,6 +1455,22 @@ void DrawBookDetails() {
     SoftUpdate();
 }
 
+// Filesystem-safe filename: strips characters FAT32/exFAT (the filesystem
+// backing PocketBook's storage) rejects in a rename(). Previously only '/',
+// '\\', ':' were stripped, so titles containing '?', '*', '"', '<', '>', or
+// '|' made rename() fail silently -- the download itself succeeded, but the
+// file was stuck under its "dl_*.tmp" name until the next app restart swept
+// it away.
+static void SanitizeFilename(char *name) {
+    for (size_t j = 0; name[j]; j++) {
+        unsigned char c = (unsigned char)name[j];
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+            c == '"' || c == '<' || c == '>' || c == '|' || c < 0x20) {
+            name[j] = '-';
+        }
+    }
+}
+
 void HandleBookDetailsTouch(int x, int y) {
     OPDSEntry *e = &current_entries[selected_entry_index];
     int m = sys_width / 20, thumb_w = sys_width / 3, by = m + 180 + (int)(thumb_w * 1.4) + 40; 
@@ -1478,9 +1494,23 @@ void HandleBookDetailsTouch(int x, int y) {
 
             if (res == 0) {
                 if (strlen(server_fname) == 0) snprintf(server_fname, sizeof(server_fname), "%s.%s", e->title, e->formats[i].label);
-                for(size_t j=0; server_fname[j]; j++) { if(server_fname[j] == '/' || server_fname[j] == '\\' || server_fname[j] == ':') server_fname[j] = '-'; }
+                SanitizeFilename(server_fname);
                 char final_path[sizeof(server_fname) + MAX_STR_LEN]; snprintf(final_path, sizeof(final_path), "%s%s", BOOKS_DIR, server_fname);
-                rename(tmp_path, final_path); TriggerLibraryRefresh();
+
+                if (rename(tmp_path, final_path) != 0) {
+                    // Sanitizing still wasn't enough (e.g. a filesystem path-length
+                    // limit) -- fall back to a name guaranteed to be filesystem-safe
+                    // so the completed download isn't lost as a stray .tmp file.
+                    char ext[16] = ""; char *dot = strrchr(server_fname, '.');
+                    if (dot) strncpy(ext, dot, sizeof(ext) - 1);
+                    snprintf(final_path, sizeof(final_path), "%sbook_%ld%s", BOOKS_DIR, (long)time(NULL), ext);
+                    if (rename(tmp_path, final_path) != 0) {
+                        remove(tmp_path);
+                        DialogSynchro(ICON_ERROR, "Failed", "Could not save file.", "OK", NULL, NULL);
+                        Repaint(); return;
+                    }
+                }
+                TriggerLibraryRefresh();
                 DialogSynchro(ICON_INFORMATION, "Success", "Book saved to library.", "Done", NULL, NULL);
             } else { remove(tmp_path); DialogSynchro(ICON_ERROR, "Failed", "Download error.", "OK", NULL, NULL); }
             Repaint(); return;
